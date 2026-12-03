@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "./hooks/scripts/session-end.sh",
+        "powershell": "./hooks/scripts/session-end.ps1",
+        "timeoutSec": 15
+      }
+    ]
+  }
+}

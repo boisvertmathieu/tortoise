@@ -1,0 +1,72 @@
+# Organization Redaction Policy Template
+# Copy to `redaction-policy.local.yaml` (gitignored) or `~/.tortoise/redaction-policy.yaml`
+# and customize with your internal domains, package prefixes, and privacy enforcement profile.
+
+version: 1
+
+# Switch to "strict" in regulated environments to fail CLOSED if Gitleaks or Presidio are missing.
+privacy_profile: strict
+
+engines:
+  require_gitleaks: true
+  require_presidio: true
+  gitleaks_binary: gitleaks
+  gitleaks_config: "config/gitleaks.toml"
+  ner_backend: auto  # auto | gliner | spacy | heuristic | none
+  # Point to a local cached or internal mirror path for air-gapped workstations
+  gliner_model: "urchade/gliner_multi_pii-v1"
+  gliner_local_only: true
+  spacy_models:
+    - en_core_web_lg
+    - fr_core_news_lg
+  languages:
+    - en
+    - fr
+
+verification:
+  quarantine_on_critical_pii: true
+  quarantine_on_unredacted_secret: true
+  quarantine_on_high_entropy_residual: true
+  entropy_threshold: 4.35
+  min_entropy_token_length: 20
+  defang_prompt_injections: true
+
+topology:
+  internal_domains:
+    - ".corp.local"
+    - ".internal"
+    - ".intranet"
+  internal_host_keywords:
+    - artifactory
+    - nexus
+    - jira
+    - confluence
+    - openshift
+    - vault
+    - keycloak
+    - sonarqube
+  internal_package_prefixes:
+    - "com.examplecorp."
+    - "org.examplecorp."
+  internal_service_names:
+    - "ledger-core-api"
+    - "customer-profile-svc"
+
+custom_patterns:
+  - name: TICKET_ID
+    pattern: "\\b(?:PROJ|INC|CHG|REQ|SR)-[0-9]{3,8}\\b"
+    replacement: "[TICKET_ID]"
+    severity: medium
+  - name: EMPLOYEE_ID
+    pattern: "\\b(?:EMP|USR)[-_]?[0-9]{5,8}\\b"
+    replacement: "[EMPLOYEE_ID]"
+    severity: high
+  - name: INTERNAL_ACCOUNT_REF
+    pattern: "\\b(?:ACCT|CLI|CUST)[-_]?[0-9]{6,12}\\b"
+    replacement: "[ACCOUNT_REF]"
+    severity: critical
+
+bundling:
+  max_tokens: 6000
+  max_sessions_per_batch: 15
+  max_excerpt_chars: 320

@@ -1,0 +1,80 @@
+name: general
+description: Language- and framework-agnostic friction scoring profile for Copilot CLI sessions.
+
+thresholds:
+  high: 8.0
+  medium: 4.0
+  low: 1.5
+
+weights:
+  skill_invoked_with_failure: 4.0
+  skill_invoked_with_corrections: 3.5
+  agent_invoked_with_failure: 3.5
+  repeated_tool_failure: 2.5
+  build_test_retry_loop: 3.0
+  context_compaction: 2.5
+  permission_denied_loop: 1.5
+  user_correction_turn: 1.8
+  missing_skill_opportunity: 2.0
+
+# Bilingual EN/FR patterns indicating the user is correcting or steering the agent back on track
+user_correction_patterns:
+  - "\\bno[, ]+(?:that'?s|it'?s|don't|do not|wrong|actually)\\b"
+  - "\\binstead[, ]+(?:use|do|please|try)\\b"
+  - "\\byou (?:missed|forgot|broke|ignored|didn't|did not)\\b"
+  - "\\bthat (?:failed|doesn't work|didn't work|is wrong|broke)\\b"
+  - "\\bplease (?:fix|revert|undo|stop|don't)\\b"
+  - "\\bstill (?:failing|broken|getting|seeing)\\b"
+  - "\\bnon[, ]+(?:ce n'est pas|c'est pas|ne fais pas|utilise|plutôt)\\b"
+  - "\\bau lieu de\\b"
+  - "\\btu as (?:oublié|cassé|manqué|ignoré)\\b"
+  - "\\bça (?:échoue|ne marche pas|ne fonctionne pas|plante)\\b"
+  - "\\btoujours (?:en erreur|cassé|bloqué)\\b"
+  - "\\bcorrige(?:r)? (?:ça|ceci|l'erreur)\\b"
+
+# Build/test/lint command signatures across common ecosystems
+build_test_command_patterns:
+  - "\\b(?:mvn|mvnw|gradle|gradlew)\\b"
+  - "\\b(?:npm|pnpm|yarn|bun)\\s+(?:test|run\\s+(?:test|build|lint|typecheck))\\b"
+  - "\\b(?:pytest|unittest|ruff|mypy|flake8|tox|uv\\s+run)\\b"
+  - "\\b(?:dotnet)\\s+(?:build|test|format)\\b"
+  - "\\b(?:go)\\s+(?:test|build|vet)\\b"
+  - "\\b(?:cargo)\\s+(?:test|build|clippy|check)\\b"
+  - "\\b(?:docker|podman|kubectl|helm|terraform|tofu)\\b"
+
+# Domain-agnostic error patterns worth surfacing in friction condensates
+error_patterns:
+  - name: compilation_or_type_error
+    pattern: "(?:COMPILATION ERROR|TypeError|SyntaxError|TS[0-9]{4}:|error CS[0-9]{4}|cannot find symbol|undefined reference)"
+    weight: 2.0
+  - name: test_assertion_failure
+    pattern: "(?:AssertionError|AssertionFailedError|Tests? failed|FAIL\\s+|FAILED\\s+|Expected:.*Actual:|expected .* to (?:equal|be))"
+    weight: 2.0
+  - name: dependency_or_import_error
+    pattern: "(?:ModuleNotFoundError|ImportError|Cannot find module|Could not resolve dependencies|NoClassDefFoundError|ClassNotFoundException|package .* does not exist)"
+    weight: 2.0
+  - name: config_or_env_error
+    pattern: "(?:ENOENT|PermissionError|EACCES|ConfigurationError|Invalid configuration|Missing required (?:env|environment|variable|property))"
+    weight: 1.5
+  - name: ci_or_container_error
+    pattern: "(?:Dockerfile|docker build|helm template|terraform validate|workflow .* invalid|exit code [1-9][0-9]*)"
+    weight: 1.5
+
+# Recurring task classifiers used to detect opportunities for new skills when no skill was invoked
+task_classifiers:
+  - tag: api-design
+    pattern: "\\b(?:rest|graphql|grpc|openapi|swagger|endpoint|controller|router|dto|schema)\\b"
+  - tag: testing
+    pattern: "\\b(?:unit test|integration test|e2e|mock|fixture|coverage|testcontainers|pytest|junit|vitest|jest)\\b"
+  - tag: database-migration
+    pattern: "\\b(?:migration|flyway|liquibase|alembic|prisma|ef core|sql|schema|index)\\b"
+  - tag: ci-cd-devops
+    pattern: "\\b(?:github actions|workflow|pipeline|dockerfile|kubernetes|k8s|helm|terraform|ci/cd)\\b"
+  - tag: security-auth
+    pattern: "\\b(?:oauth2|oidc|jwt|rbac|cors|csrf|tls|rbac|security|vulnerability|cve)\\b"
+  - tag: observability
+    pattern: "\\b(?:logging|metrics|tracing|opentelemetry|prometheus|micrometer|health check|alerting)\\b"
+  - tag: refactoring-architecture
+    pattern: "\\b(?:refactor|clean architecture|hexagonal|dependency injection|extract|modularize|decouple)\\b"
+  - tag: documentation
+    pattern: "\\b(?:readme|adr|architecture decision|changelog|runbook|documentation|diagram)\\b"

@@ -1,0 +1,19 @@
+{
+  "name": "tortoise-marketplace",
+  "owner": {
+    "name": "Tortoise Maintainers",
+    "url": "https://github.com/boisvertmathieu/tortoise"
+  },
+  "metadata": {
+    "description": "Local-first, privacy-hardened retrospective skills, read-only maintainer agent, and zero-token hooks for GitHub Copilot CLI.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "tortoise",
+      "description": "Meta-skill (`skill-improver`), read-only `skill-maintainer` agent, and zero-token `sessionEnd` hook templates for continuous improvement of Markdown skills and agents.",
+      "version": "0.1.0",
+      "source": "./plugins/tortoise"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+name: dotnet
+description: Optional extension profile for .NET / C# services and libraries.
+extends: general
+
+error_patterns:
+  - name: dotnet_compile_or_di_error
+    pattern: "(?:error CS[0-9]{4}:|Unable to resolve service for type|InvalidOperationException: No service for type)"
+    weight: 2.5
+  - name: ef_core_migration_error
+    pattern: "(?:DbUpdateException|PendingModelChangesWarning|Microsoft\\.EntityFrameworkCore)"
+    weight: 2.5
+
+task_classifiers:
+  - tag: dotnet-aspnet
+    pattern: "\\b(?:WebApplication|Minimal API|IHostedService|EntityFrameworkCore|xUnit|FluentAssertions)\\b"

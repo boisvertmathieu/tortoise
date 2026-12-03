@@ -1,0 +1,84 @@
+name: Federated Friction Card
+description: Report an abstract, zero-log friction pattern observed on a shared skill or agent (no raw transcripts, no PII, no internal URLs).
+title: "[Friction Card] "
+labels: ["friction-card"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Privacy Notice**: Never paste raw Copilot session transcripts, error logs containing real data, credentials, internal URLs, or personal identifiers into this issue.
+        > You can generate a privacy-verified card locally with `tortoise friction-card`.
+
+  - type: dropdown
+    id: target_type
+    attributes:
+      label: Target Type
+      description: Whether this friction affects an existing skill/agent or signals a missing one.
+      options:
+        - skill
+        - agent
+        - new_skill
+        - new_agent
+    validations:
+      required: true
+
+  - type: input
+    id: target_name
+    attributes:
+      label: Target Name
+      description: Kebab-case name of the skill or agent (e.g., `api-review`, `test-writer`, or proposed new name).
+      placeholder: api-review
+    validations:
+      required: true
+
+  - type: input
+    id: domain_area
+    attributes:
+      label: Technical Area
+      description: General engineering area or stack tag (e.g., `testing`, `api-design`, `ci-cd`, `database-migration`).
+      placeholder: testing
+    validations:
+      required: true
+
+  - type: dropdown
+    id: friction_type
+    attributes:
+      label: Friction Type
+      options:
+        - missing_guardrail
+        - trigger_mismatch
+        - context_bloat
+        - repeated_tool_failure
+        - tool_permission_misalignment
+        - missing_skill_opportunity
+        - outdated_instruction
+    validations:
+      required: true
+
+  - type: textarea
+    id: abstract_symptom
+    attributes:
+      label: Abstract Symptom (Zero Logs / Zero PII)
+      description: Summarize the recurring failure pattern generically without pasting raw logs, hostnames, or proprietary identifiers.
+      placeholder: "Example: When asked to add integration tests, the skill does not specify isolating test fixtures, causing repeated test runner retries."
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggested_rule
+    attributes:
+      label: Suggested Instruction or Rule Improvement
+      description: Propose a concise, generalizable instruction, progressive-disclosure split, or synthetic test assertion.
+      placeholder: "Example: Add an explicit step requiring deterministic fixtures and move verbose examples into references/fixtures.md."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_attestation
+    attributes:
+      label: Privacy Attestation
+      options:
+        - label: I confirm this Friction Card contains ZERO raw session transcripts, ZERO secrets, ZERO personal/customer data, and ZERO internal URLs or hostnames.
+          required: true
+        - label: I confirm no developer identity metrics, session IDs, or timestamps are included.
+          required: true

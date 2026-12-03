@@ -1,0 +1,15 @@
+# Example CODEOWNERS for a Central Skills & Agents Repository
+# Copy to `.github/CODEOWNERS` and replace team handles with your organization's human maintainer groups.
+# Pair with GitHub Branch Protection:
+#   - Require a pull request before merging
+#   - Require >= 1 approving review from Code Owners (distinct from PR author)
+#   - Dismiss stale pull request approvals when new commits are pushed
+#   - Restrict or disable automated/bot merge and approval
+
+/skills/                @org/ai-skills-maintainers
+/.github/agents/        @org/ai-skills-maintainers
+/.github/plugin/        @org/ai-skills-maintainers
+/plugins/               @org/ai-skills-maintainers
+/evals/                 @org/ai-skills-maintainers
+/.github/workflows/     @org/security-platform-reviewers
+/config/                @org/security-platform-reviewers

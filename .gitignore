@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Promptfoo
+node_modules/
+.promptfoo/
+evals/results/
+
+# Local runtime state & bundles (never commit session outputs)
+.tortoise/
+*.bundle.md
+*.redaction-report.json
+*.proposal.md
+*.proposal.json
+quarantine/
+redaction-policy.local.yaml
+
+# OS & IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

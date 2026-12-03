@@ -1,0 +1,20 @@
+name: node-typescript
+description: Optional extension profile for Node.js, TypeScript, and frontend/backend JS repositories.
+extends: general
+
+error_patterns:
+  - name: typescript_type_error
+    pattern: "(?:error TS[0-9]{4}:|Type '.*' is not assignable to type|Property '.*' does not exist on type)"
+    weight: 2.5
+  - name: esm_cjs_module_error
+    pattern: "(?:ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM|Cannot use import statement outside a module|SyntaxError: Unexpected token 'export')"
+    weight: 2.5
+  - name: bundler_or_test_runner_error
+    pattern: "(?:Vite|Vitest|Jest|ESLint|Prettier|ReferenceError|Hydration failed)"
+    weight: 2.0
+
+task_classifiers:
+  - tag: ts-api-backend
+    pattern: "\\b(?:express|fastify|nestjs|zod|trpc|openapi|prisma|drizzle)\\b"
+  - tag: ts-frontend-ui
+    pattern: "\\b(?:react|vue|angular|svelte|nextjs|tailwind|playwright|vitest)\\b"

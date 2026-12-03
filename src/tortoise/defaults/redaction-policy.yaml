@@ -1,0 +1,145 @@
+# Tortoise Default Redaction & Privacy Policy (Neutral Template)
+# Copy this file to `redaction-policy.local.yaml` or `~/.tortoise/redaction-policy.yaml`
+# and tailor internal domains, package prefixes, and custom entity patterns to your organization.
+
+version: 1
+
+# Privacy enforcement mode:
+# - "standard": Runs all available local engines (Gitleaks, Presidio, GLiNER/spaCy) plus
+#   built-in algorithmic secret & PII detectors and Layer 4 fail-closed post-verification.
+# - "strict": Enterprise regulated mode. Fails CLOSED (blocks dispatch) if Gitleaks or
+#   Presidio are not installed locally, in addition to Layer 4 verification.
+privacy_profile: standard
+
+engines:
+  require_gitleaks: false
+  require_presidio: false
+  gitleaks_binary: gitleaks
+  gitleaks_config: ""  # Empty uses bundled defaults/gitleaks.toml
+  ner_backend: auto    # auto | gliner | spacy | heuristic | none
+  gliner_model: "urchade/gliner_multi_pii-v1"
+  gliner_local_only: true
+  spacy_models:
+    - en_core_web_lg
+    - fr_core_news_lg
+  languages:
+    - en
+    - fr
+
+verification:
+  # Quarantine entire session (zero dispatch) if real customer/financial PII or private keys are found
+  quarantine_on_critical_pii: true
+  quarantine_on_unredacted_secret: true
+  quarantine_on_high_entropy_residual: true
+  entropy_threshold: 4.35
+  min_entropy_token_length: 20
+  defang_prompt_injections: true
+
+# Organization topology & internal naming redaction (Layer 3)
+# All replacements use sessionless, per-bundle consistent pseudonyms (never persisted).
+topology:
+  internal_domains:
+    - ".corp.local"
+    - ".internal"
+    - ".intranet"
+    - ".localdomain"
+    - ".corp"
+    - ".lan"
+  internal_host_keywords:
+    - artifactory
+    - nexus
+    - jira
+    - confluence
+    - bitbucket
+    - openshift
+    - vault
+    - cyberark
+    - keycloak
+    - jenkins
+    - sonarqube
+    - gitlab-internal
+  internal_package_prefixes:
+    - "com.internal."
+    - "org.internal."
+    - "net.internal."
+    - "com.company."
+    - "com.corp."
+    - "com.acme."
+  internal_service_names: []
+
+# Custom deterministic entity recognizers (regex -> placeholder)
+custom_patterns:
+  - name: TICKET_ID
+    pattern: "\\b(?:JIRA|PROJ|INC|CHG|REQ|TASK|BUG|SR|RITM|STORY)-[0-9]{3,8}\\b"
+    replacement: "[TICKET_ID]"
+    severity: medium
+  - name: EMPLOYEE_ID
+    pattern: "\\b(?:EMP|USR|STAFF|CORP)[-_]?[0-9]{5,8}\\b"
+    replacement: "[EMPLOYEE_ID]"
+    severity: high
+  - name: INTERNAL_ACCOUNT_REF
+    pattern: "\\b(?:ACCT|ACC|CLI|CUST)[-_]?[0-9]{6,12}\\b"
+    replacement: "[ACCOUNT_REF]"
+    severity: critical
+
+# Stacktrace allow-list: frames matching these prefixes are retained for debugging;
+# frames outside these prefixes have their class/module identifiers pseudonymized.
+stacktrace_allowlist:
+  # Java / JVM / Spring ecosystem
+  - "java."
+  - "javax."
+  - "jakarta."
+  - "sun."
+  - "jdk."
+  - "org.springframework."
+  - "org.hibernate."
+  - "org.apache."
+  - "org.junit."
+  - "org.mockito."
+  - "org.slf4j."
+  - "ch.qos.logback."
+  - "com.fasterxml.jackson."
+  - "io.micrometer."
+  - "io.netty."
+  - "io.github.resilience4j."
+  - "org.flywaydb."
+  - "liquibase."
+  - "org.testcontainers."
+  - "reactor."
+  - "kotlin."
+  - "kotlinx."
+  # Python ecosystem
+  - "asyncio."
+  - "unittest."
+  - "pytest."
+  - "pydantic."
+  - "fastapi."
+  - "starlette."
+  - "sqlalchemy."
+  - "django."
+  - "flask."
+  # Node / TypeScript ecosystem
+  - "node:"
+  - "express"
+  - "vitest"
+  - "jest"
+  - "next"
+  - "react"
+  # .NET ecosystem
+  - "System."
+  - "Microsoft."
+  - "Newtonsoft."
+  - "xunit."
+  - "NUnit."
+  # Go ecosystem
+  - "runtime."
+  - "net/http"
+  - "testing."
+
+bundling:
+  max_tokens: 6000
+  min_sessions_per_batch: 1
+  max_sessions_per_batch: 15
+  max_excerpt_chars: 320
+  max_errors_per_session: 6
+  max_corrections_per_session: 5

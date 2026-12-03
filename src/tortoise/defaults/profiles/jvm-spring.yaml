@@ -1,0 +1,25 @@
+name: jvm-spring
+description: Optional extension profile for JVM, Maven/Gradle, and Spring Boot projects.
+extends: general
+
+error_patterns:
+  - name: spring_context_bean_error
+    pattern: "(?:NoSuchBeanDefinitionException|UnsatisfiedDependencyException|BeanCreationException|BeanCurrentlyInCreationException|ApplicationContextException)"
+    weight: 3.0
+  - name: spring_web_or_security_error
+    pattern: "(?:HttpMessageNotReadableException|MethodArgumentNotValidException|AccessDeniedException|WebMvcTest|SecurityFilterChain)"
+    weight: 2.5
+  - name: db_migration_or_jpa_error
+    pattern: "(?:FlywayException|LiquibaseException|LazyInitializationException|DataIntegrityViolationException|HibernateException|PSQLException)"
+    weight: 2.5
+  - name: testcontainers_or_slice_test_error
+    pattern: "(?:ContainerLaunchException|Could not find a valid Docker environment|@DataJpaTest|@SpringBootTest)"
+    weight: 2.5
+
+task_classifiers:
+  - tag: spring-web-mvc
+    pattern: "\\b(?:RestController|RequestMapping|WebMvcTest|ProblemDetail|ControllerAdvice|OpenAPI)\\b"
+  - tag: spring-data-jpa
+    pattern: "\\b(?:JpaRepository|EntityManager|Flyway|Liquibase|MapStruct|DataJpaTest)\\b"
+  - tag: spring-messaging-resilience
+    pattern: "\\b(?:KafkaTemplate|Resilience4j|CircuitBreaker|Retry|Outbox|DeadLetter)\\b"

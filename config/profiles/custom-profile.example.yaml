@@ -1,0 +1,21 @@
+# Example Custom Friction Scoring Profile
+# Pass with: `tortoise scan --profile config/profiles/custom-profile.example.yaml`
+# Profiles inherit all base language-agnostic signals from `general` via `extends: general`.
+
+name: platform-iac
+description: Example extension profile for Terraform, Kubernetes, and container delivery workflows.
+extends: general
+
+error_patterns:
+  - name: terraform_plan_or_provider_error
+    pattern: "(?:Error: Unsupported argument|Error: Invalid reference|Provider produced inconsistent|terraform validate)"
+    weight: 2.5
+  - name: k8s_manifest_or_helm_error
+    pattern: "(?:ImagePullBackOff|CrashLoopBackOff|Error: UPGRADE FAILED|YAML parse error|strict decoding error)"
+    weight: 2.5
+
+task_classifiers:
+  - tag: terraform-iac
+    pattern: "\\b(?:terraform|tofu|hcl|module|provider|state|tfstate|plan)\\b"
+  - tag: kubernetes-helm
+    pattern: "\\b(?:kubernetes|k8s|helm|deployment|ingress|configmap|kustomize|pod)\\b"

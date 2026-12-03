@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tortoise",
+  "description": "Local-first retrospective skill-improver meta-skill, read-only skill-maintainer custom agent, and zero-token sessionEnd hook templates.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Tortoise Contributors",
+    "url": "https://github.com/boisvertmathieu/tortoise"
+  },
+  "keywords": [
+    "agent-skills",
+    "copilot-cli",
+    "retrospective",
+    "privacy",
+    "governance"
+  ]
+}

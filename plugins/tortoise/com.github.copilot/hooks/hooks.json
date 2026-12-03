@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "tortoise hook-ingest --quiet || true",
+        "powershell": "if (Get-Command tortoise -ErrorAction SilentlyContinue) { [Console]::In.ReadToEnd() | tortoise hook-ingest --quiet | Out-Null }",
+        "timeoutSec": 15
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+name: python
+description: Optional extension profile for Python services, CLIs, and data/ML workflows.
+extends: general
+
+error_patterns:
+  - name: python_typing_or_validation_error
+    pattern: "(?:ValidationError|mypy:|Incompatible types in assignment|AttributeError:|KeyError:)"
+    weight: 2.5
+  - name: python_packaging_or_env_error
+    pattern: "(?:ModuleNotFoundError|ImportError|ResolutionImpossible|pyproject\\.toml|venv)"
+    weight: 2.5
+  - name: pytest_fixture_error
+    pattern: "(?:fixture '.*' not found|PytestCollectionWarning|ERRORS|FAILED .*::test_)"
+    weight: 2.0
+
+task_classifiers:
+  - tag: python-web-api
+    pattern: "\\b(?:fastapi|pydantic|starlette|uvicorn|sqlalchemy|alembic|django|flask)\\b"
+  - tag: python-cli-packaging
+    pattern: "\\b(?:pyproject|pytest|ruff|mypy|uv|argparse|click|typer)\\b"

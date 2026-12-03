@@ -1,0 +1,53 @@
+# Zero-LLM Deterministic Security & Schema Linter for Central Skills & Agents Repositories
+# Copy this workflow into your organization's central skills/agents repository.
+# It performs 100% deterministic checks (no LLM calls, no auto-approval, no auto-merge).
+
+name: Skills & Agents Security Lint
+
+on:
+  pull_request:
+    paths:
+      - "**/SKILL.md"
+      - "**/*.agent.md"
+      - ".github/agents/**"
+      - ".github/plugin/**"
+      - "plugins/**"
+      - "skills/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-skills-and-agents:
+    name: Deterministic Schema, Prompt-Injection & Secret Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Tortoise CLI (or pin from internal Artifactory/Nexus wheel)
+        run: |
+          if [ -f pyproject.toml ] && [ -d src/tortoise ]; then
+            pip install --no-deps -e .
+          else
+            # Replace with your internal Artifactory/Nexus mirror URL or pinned git SHA
+            pip install --no-deps "git+https://github.com/boisvertmathieu/tortoise.git@main"
+          fi
+
+      - name: Validate SKILL.md (agentskills.io) and .agent.md security rules
+        run: tortoise lint skills .github/agents plugins --strict-warnings
+
+      - name: Scan changed files for secrets with Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --config=config/gitleaks.toml
