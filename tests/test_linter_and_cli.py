@@ -151,6 +151,32 @@ Inspect code carefully.
             prop_json = json.loads(prop_files[0].read_text(encoding="utf-8"))
             self.assertIn("WidgetController", prop_json["synthetic_eval_yaml"])
 
+            # Verify prompt preserved `<untrusted_session_evidence>` envelope without defanging it
+            dumped_prompt = dump_file.read_text(encoding="utf-8")
+            self.assertIn("<untrusted_session_evidence nonce=", dumped_prompt)
+            self.assertNotIn("[DEFANGED_TAG:untrusted_session_evidence]", dumped_prompt)
+
+            # 6. Verify state.db skips already-analyzed sessions by default, unless --include-analyzed
+            bundle_dir_2 = root / "bundles_second_run"
+            p_bun_skip = run_cli(
+                "bundle", "--since", "7d", "--target", "test-writer", "--out-dir", str(bundle_dir_2)
+            )
+            self.assertEqual(p_bun_skip.returncode, 0, p_bun_skip.stderr)
+            self.assertEqual(list(bundle_dir_2.glob("*.bundle.md")), [])
+
+            p_bun_re = run_cli(
+                "bundle",
+                "--since",
+                "7d",
+                "--target",
+                "test-writer",
+                "--include-analyzed",
+                "--out-dir",
+                str(bundle_dir_2),
+            )
+            self.assertEqual(p_bun_re.returncode, 0, p_bun_re.stderr)
+            self.assertEqual(len(list(bundle_dir_2.glob("*.bundle.md"))), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

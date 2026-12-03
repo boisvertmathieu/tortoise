@@ -15,7 +15,11 @@ from tortoise.analyzer import (
     invoke_copilot_cli,
     parse_analysis_response,
 )
-from tortoise.bundler import build_sanitized_bundle, group_condensates_by_target
+from tortoise.bundler import (
+    build_sanitized_bundle,
+    group_condensates_by_target,
+    load_and_verify_bundle_markdown,
+)
 from tortoise.config import (
     discover_copilot_homes,
     get_state_db_path,
@@ -96,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("--min-score", type=float, default=2.0, help="Minimum friction score to include")
     p_bun.add_argument("--max-tokens", type=int, default=None, help="Token cap per bundle (default: 6000)")
     p_bun.add_argument("--profile", action="append", dest="profiles", default=None)
+    p_bun.add_argument(
+        "--include-analyzed",
+        action="store_true",
+        help="Include sessions already marked as analyzed or quarantined in state.db",
+    )
     p_bun.add_argument("--out-dir", default=".tortoise/bundles", help="Output directory for local bundles")
 
     # analyze
@@ -111,6 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ana.add_argument("--min-score", type=float, default=2.0, help="Minimum friction score")
     p_ana.add_argument("--max-tokens", type=int, default=None, help="Token budget cap")
     p_ana.add_argument("--profile", action="append", dest="profiles", default=None)
+    p_ana.add_argument(
+        "--include-analyzed",
+        action="store_true",
+        help="Include sessions already marked as analyzed in local state.db",
+    )
     p_ana.add_argument("--model", default="", help="Optional COPILOT_MODEL override (e.g., cost-effective model)")
     p_ana.add_argument("--copilot-bin", default="copilot", help="Path/name of Copilot CLI binary")
     p_ana.add_argument("--prompt-mode", choices=["auto", "inline", "file"], default="auto")
@@ -249,7 +263,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             f"session-store.db={h['has_session_store_db']}, "
             f"events.jsonl={h['events_jsonl_count']})"
         )
-    print(f"\nLocal State DB    : {info['state_db']} (exists={info['state_db_exists']})")
+    counts_str = (
+        ", ".join(f"{k}={v}" for k, v in sorted(info.get("state_counts", {}).items()))
+        or "empty"
+    )
+    print(f"\nLocal State DB    : {info['state_db']} (exists={info['state_db_exists']}, sessions: {counts_str})")
 
     if info["strict_blockers"]:
         print("\n[STRICT PROFILE BLOCKERS]:")
@@ -326,6 +344,16 @@ def _collect_bundles(
     homes = discover_copilot_homes(args.copilot_homes)
     profile = load_profile(getattr(args, "profiles", None))
     store = StateStore(get_state_db_path(args.state_db))
+    status_map = store.get_session_status_map()
+    include_analyzed = bool(getattr(args, "include_analyzed", False))
+
+    if not args.copilot_homes:
+        seen_homes = {str(h) for h in homes}
+        for info in status_map.values():
+            recorded_home = info.get("source_home", "")
+            if recorded_home and recorded_home not in seen_homes:
+                seen_homes.add(recorded_home)
+                homes.append(Path(recorded_home))
 
     metas = discover_sessions(
         homes,
@@ -336,6 +364,17 @@ def _collect_bundles(
 
     condensates = []
     for meta in metas:
+        prev = status_map.get(meta.session_id)
+        if prev and not include_analyzed:
+            prev_status = prev.get("status", "")
+            if prev_status == "quarantined":
+                continue
+            if prev_status == "analyzed":
+                cur_upd = meta.updated_at or meta.created_at
+                prev_upd = prev.get("updated_at", "")
+                if not (cur_upd and prev_upd and cur_upd > prev_upd):
+                    continue
+
         sdata = load_session_data(meta)
         score = score_session(sdata, profile)
         t_type, t_name = resolve_primary_target(score)
@@ -388,6 +427,7 @@ def _save_bundle_files(bundle: SanitizedBundle, out_dir: Path, state_db: str | N
         bundle_path=str(bundle_path),
         report_path=str(report_path),
         status="ready" if bundle.report.passed else "blocked",
+        session_ids=bundle.included_session_ids,
     )
     return bundle_path, report_path
 
@@ -419,25 +459,18 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         if not bpath.is_file():
             raise FileNotFoundError(f"Bundle file not found: {bpath}")
         raw_md = bpath.read_text(encoding="utf-8")
-        # Re-run privacy verification on externally provided bundle as defense-in-depth
-        from tortoise.privacy.pipeline import PrivacyPipeline
-
-        pipeline = PrivacyPipeline(policy)
-        clean_md, rep = pipeline.sanitize_text(raw_md, location=str(bpath))
-        t_name = args.target or bpath.stem.split(".")[0]
-        t_type = "agent" if (args.target_file and str(args.target_file).endswith(".agent.md")) else "skill"
-        import secrets
-
-        bundle = SanitizedBundle(
-            bundle_id=bpath.stem,
-            target_type=t_type,
-            target_name=t_name,
-            session_count=1,
-            quarantined_session_count=1 if rep.quarantined else 0,
-            estimated_tokens=max(1, len(clean_md) // 4),
-            nonce=secrets.token_hex(8),
-            markdown=clean_md,
-            report=rep,
+        t_type_hint = (
+            "agent"
+            if (args.target_file and str(args.target_file).endswith(".agent.md"))
+            else None
+        )
+        bundle = load_and_verify_bundle_markdown(
+            raw_markdown=raw_md,
+            policy=policy,
+            fallback_bundle_id=bpath.stem,
+            target_name_override=args.target,
+            target_type_hint=t_type_hint,
+            location=str(bpath),
         )
     else:
         bundles = _collect_bundles(args, policy)
@@ -447,7 +480,11 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         bundles.sort(key=lambda b: b.session_count, reverse=True)
         bundle = bundles[0]
 
-    prompt, target_path = build_analysis_prompt(bundle, target_file_path=args.target_file)
+    prompt, target_path = build_analysis_prompt(
+        bundle,
+        target_file_path=args.target_file,
+        policy=policy,
+    )
 
     if args.dump_prompt:
         if not bundle.report.passed:
@@ -466,7 +503,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         model_used = "mock-offline"
     else:
         # Mandatory Human Pre-Flight Gate before ANY external LLM call
-        approved = run_preflight_gate(bundle)
+        approved = run_preflight_gate(bundle, payload_override=prompt)
         if not approved:
             return 2
         raw_resp = invoke_copilot_cli(
@@ -495,7 +532,10 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     md_path.write_text(proposal.raw_response, encoding="utf-8")
 
     store = StateStore(get_state_db_path(args.state_db))
-    store.mark_status(bundle.included_session_ids, "analyzed")
+    analyzed_ids = list(bundle.included_session_ids)
+    if not analyzed_ids and bundle.bundle_id:
+        analyzed_ids = store.get_bundle_session_ids(bundle.bundle_id)
+    store.mark_status(analyzed_ids, "analyzed")
 
     print(f"\nProposal saved:")
     print(f"  JSON : {json_path}")

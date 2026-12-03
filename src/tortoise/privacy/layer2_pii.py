@@ -25,7 +25,7 @@ from tortoise.privacy.checksums import (
 _PAN_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _SIN_CANDIDATE_RE = re.compile(r"(?<!\d)(\d{3}[-\s]\d{3}[-\s]\d{3})(?!\d)")
 _SIN_CONTEXT_RE = re.compile(
-    r"(?i)\b(?:sin|nas|social\s+insurance|num[eé]ro\s+d['’]assurance\s+sociale)\b\s*[:=#]?\s*(\d{3}[-\s]?\d{3}[-\s]?\d{3})\b"
+    r"(?i)\b(?:sin|nas|social[_\s]*insurance(?:[_\s]*number)?|num[eé]ro[_\s]*d['’]?assurance[_\s]*sociale)\b[\"']?\s*[:=#]?\s*[\"']?(\d{3}[-\s]?\d{3}[-\s]?\d{3})(?!\d)[\"']?"
 )
 _SSN_CANDIDATE_RE = re.compile(r"(?<!\d)(\d{3}-\d{2}-\d{4})(?!\d)")
 _IBAN_CANDIDATE_RE = re.compile(r"\b([A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?)\b")
@@ -42,14 +42,18 @@ _CA_POSTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _DOB_CONTEXT_RE = re.compile(
-    r"(?i)(\b(?:dob|date\s+of\s+birth|birth\s*date|born\s+on|date\s+de\s+naissance|n[eé]e?\s+le)\b\s*[:=]?\s*)"
-    r"(\d{4}[-/]\d{2}[-/]\d{2}|\d{2}[-/]\d{2}[-/]\d{4}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|janv|f[eé]vr|avr|mai|juin|juil|ao[uû]t|d[eé]c)[a-z.]*\s+\d{4})"
+    r"(?i)(\b(?:dob|date[_\s]*(?:of[_\s]*)?birth|birth[_\s]*date|born\s+on|date[_\s]*(?:de[_\s]*)?naissance|n[eé]e?\s+le)\b[\"']?\s*[:=]?\s*[\"']?)"
+    r"(\d{4}[-/]\d{2}[-/]\d{2}|\d{2}[-/]\d{2}[-/]\d{4}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|janv|f[eé]vr|avr|mai|juin|juil|ao[uû]t|d[eé]c)[a-z.]*\s+\d{4})([\"']?)"
 )
-# Contextual bilingual FR/EN person name patterns (honors accented French characters)
-_NAME_WORD = r"[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{1,24}"
+# Contextual bilingual FR/EN person name patterns (honors accented French characters & JSON fields)
+_NAME_WORD = r"[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{1,24}(?:-[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{1,24})?"
 _PERSON_CONTEXT_RE = re.compile(
-    rf"(?i)(\b(?:client|customer|titulaire|utilisateur|employ[eé]|patient|applicant|contact|nom|pr[eé]nom|name|full\s*name|owner|author)\b\s*[:=]\s*)"
-    rf"([A-Za-zÀ-ÖØ-öø-ÿ'-]{{2,24}}(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ'-]{{2,24}}){{1,2}})"
+    rf"(?i)(\b(?:client|customer|titulaire|utilisateur|employ[eé]|patient|applicant|contact|nom|pr[eé]nom|name|full[_\s]*name|client[_\s]*name|customer[_\s]*name|owner|author)\b[\"']?\s*[:=]\s*[\"']?)"
+    rf"(?!\[REDACTED_)([A-Za-zÀ-ÖØ-öø-ÿ'-]{{2,24}}(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ'-]{{2,24}}){{1,2}})([\"']?)"
+)
+_SINGLE_NAME_CONTEXT_RE = re.compile(
+    rf"((?i:\b(?:pr[eé]nom|first[_\s]*name|last[_\s]*name|given[_\s]*name|family[_\s]*name|surname|nom[_\s]*de[_\s]*famille|nom[_\s]*client|nom)\b)[\"']?\s*[:=]\s*[\"']?)"
+    rf"(?!\[REDACTED_)({_NAME_WORD})([\"']?)"
 )
 _HONORIFIC_PERSON_RE = re.compile(
     rf"\b(?:M\.|Mme\.?|Mlle\.?|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Me\.?)\s+({_NAME_WORD}(?:\s+{_NAME_WORD}){{0,2}})"
@@ -97,7 +101,15 @@ class PIIRedactor:
             try:
                 from presidio_analyzer import AnalyzerEngine  # type: ignore[import-not-found]
 
-                self._presidio_analyzer = AnalyzerEngine()
+                configured_langs = [str(x) for x in self.engines_cfg.get("languages", ["en"])]
+                nlp_engine = self._build_presidio_nlp_engine(configured_langs)
+                if nlp_engine is not None:
+                    self._presidio_analyzer = AnalyzerEngine(
+                        nlp_engine=nlp_engine,
+                        supported_languages=configured_langs,
+                    )
+                else:
+                    self._presidio_analyzer = AnalyzerEngine()
                 self.active_optional_engines.append("presidio")
             except Exception:  # noqa: BLE001
                 if require_presidio:
@@ -141,6 +153,37 @@ class PIIRedactor:
                     self.active_optional_engines.append("spacy")
             except Exception:  # noqa: BLE001
                 pass
+
+    def _build_presidio_nlp_engine(self, languages: list[str]) -> Any:
+        """Build a multilingual Presidio NlpEngine when matching local spaCy models exist."""
+        if not has_spacy():
+            return None
+        try:
+            import spacy.util  # type: ignore[import-not-found]
+            from presidio_analyzer.nlp_engine import NlpEngineProvider  # type: ignore[import-not-found]
+
+            configured_models = [
+                str(m) for m in self.engines_cfg.get("spacy_models", ["en_core_web_lg", "fr_core_news_lg"])
+            ]
+            models_spec: list[dict[str, str]] = []
+            for lang in languages:
+                candidates = [m for m in configured_models if m.startswith(f"{lang}_")] + [
+                    f"{lang}_core_web_lg",
+                    f"{lang}_core_news_lg",
+                    f"{lang}_core_web_sm",
+                    f"{lang}_core_news_sm",
+                ]
+                chosen = next((c for c in candidates if spacy.util.is_package(c)), None)
+                if chosen:
+                    models_spec.append({"lang_code": lang, "model_name": chosen})
+            if not models_spec:
+                return None
+            provider = NlpEngineProvider(
+                nlp_configuration={"nlp_engine_name": "spacy", "models": models_spec}
+            )
+            return provider.create_engine()
+        except Exception:  # noqa: BLE001
+            return None
 
     def redact(
         self, text: str, location: str = ""
@@ -331,10 +374,10 @@ class PIIRedactor:
 
         out = _IPV4_RE.sub(_ip_repl, out)
 
-        # Contextual Date of Birth (FR/EN)
+        # Contextual Date of Birth (FR/EN + JSON)
         dob_matches = list(_DOB_CONTEXT_RE.finditer(out))
         if dob_matches:
-            out = _DOB_CONTEXT_RE.sub(r"\1[REDACTED_DOB]", out)
+            out = _DOB_CONTEXT_RE.sub(r"\1[REDACTED_DOB]\3", out)
             for _ in dob_matches:
                 hits.append(
                     RedactionHit(
@@ -347,11 +390,26 @@ class PIIRedactor:
                     )
                 )
 
-        # Contextual person names (FR/EN)
+        # Contextual person names (FR/EN + JSON)
         person_matches = list(_PERSON_CONTEXT_RE.finditer(out))
         if person_matches:
-            out = _PERSON_CONTEXT_RE.sub(r"\1[REDACTED_PERSON]", out)
+            out = _PERSON_CONTEXT_RE.sub(r"\1[REDACTED_PERSON]\3", out)
             for _ in person_matches:
+                hits.append(
+                    RedactionHit(
+                        layer="layer2_pii",
+                        entity_type="PERSON_NAME",
+                        severity="high",
+                        replacement="[REDACTED_PERSON]",
+                        detector="builtin_pii_bilingual",
+                        location=location,
+                    )
+                )
+
+        single_person_matches = list(_SINGLE_NAME_CONTEXT_RE.finditer(out))
+        if single_person_matches:
+            out = _SINGLE_NAME_CONTEXT_RE.sub(r"\1[REDACTED_PERSON]\3", out)
+            for _ in single_person_matches:
                 hits.append(
                     RedactionHit(
                         layer="layer2_pii",

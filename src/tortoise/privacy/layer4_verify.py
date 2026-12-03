@@ -144,8 +144,12 @@ def verify_post_redaction(
             )
             break
 
-    for match in re.finditer(r"(?<!\d)(\d{3}[-\s]\d{3}[-\s]\d{3})(?!\d)", text):
-        if is_valid_canadian_sin(match.group(1)):
+    for match in re.finditer(
+        r"(?i)(?:(?<!\d)(\d{3}[-\s]\d{3}[-\s]\d{3})(?!\d)|\b(?:sin|nas|social[_\s]*insurance(?:[_\s]*number)?|num[eé]ro[_\s]*d['’]?assurance[_\s]*sociale)\b[\"']?\s*[:=#]?\s*[\"']?(\d{9})(?!\d))",
+        text,
+    ):
+        sin_candidate = match.group(1) or match.group(2) or ""
+        if sin_candidate and is_valid_canadian_sin(sin_candidate):
             passed = False
             quarantined = True
             reasons.append("Fail-closed verifier detected surviving Luhn-valid SIN.")

@@ -32,7 +32,10 @@ def is_valid_pan(raw: str) -> bool:
     digits = digits_only(raw)
     if not (13 <= len(digits) <= 19):
         return False
-    if digits[0] not in ("3", "4", "5", "6"):
+    if digits[0] == "2":
+        if len(digits) < 16 or not (2221 <= int(digits[:4]) <= 2720):
+            return False
+    elif digits[0] not in ("3", "4", "5", "6"):
         return False
     return luhn_is_valid(digits)
 

@@ -16,9 +16,15 @@ regex = '''(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|a
 tags = ["database", "uri", "credentials"]
 
 [[rules]]
-id = "spring-or-config-secret-property"
-description = "Application configuration property containing password, secret, or token"
-regex = '''(?i)(?:spring\.datasource\.password|spring\.security\.oauth2\.[^\s=:]*secret|spring\.kafka\.properties\.sasl\.jaas\.config|datasource\.password|db\.password|keystore\.password|truststore\.password|client[_-]?secret|signing[_-]?key|encryption[_-]?key)\s*[:=]\s*["']?([^\s"'`]{6,})["']?'''
+id = "http-or-git-uri-with-credentials"
+description = "HTTP, Git, or FTP URI containing inline basic-auth credentials"
+regex = '''(?i)(?:https?|git|ftp|sftp)://(?!\[REDACTED_SECRET:)[^\s/"'`<>]+:[^\s/"'`<>]+@[A-Za-z0-9.-]+'''
+tags = ["http", "uri", "credentials"]
+
+[[rules]]
+id = "config-secret-property"
+description = "Application configuration or JSON property containing password, secret, or token"
+regex = '''(?i)(?:spring\.datasource\.password|spring\.security\.oauth2\.[^\s=:"']*secret|spring\.kafka\.properties\.sasl\.jaas\.config|datasource[._-]?password|db[._-]?password|keystore[._-]?password|truststore[._-]?password|client[_-]?secret|signing[_-]?key|encryption[_-]?key|api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|passwd|password)["']?\s*[:=]\s*["']?([^\s"'`,;{}\[\]]{6,})["']?'''
 tags = ["config", "secret"]
 
 [[rules]]
@@ -42,7 +48,7 @@ tags = ["private-key", "critical"]
 [[rules]]
 id = "github-token"
 description = "GitHub personal access, OAuth, or fine-grained token"
-regex = '''\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}\b'''
+regex = '''\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b'''
 tags = ["github", "token"]
 
 [[rules]]
@@ -56,9 +62,3 @@ id = "aws-access-key"
 description = "AWS Access Key ID"
 regex = '''\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b'''
 tags = ["aws", "secret"]
-
-[[rules]]
-id = "generic-secret-assignment"
-description = "Generic secret, API key, or password assignment"
-regex = '''(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|secret[_-]?key|passwd|password)\b\s*[:=]\s*["']([A-Za-z0-9!@#$%^&*_+=~:/.-]{10,})["']'''
-tags = ["generic", "secret"]

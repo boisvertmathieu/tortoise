@@ -42,6 +42,14 @@ BUILTIN_SECRET_RULES: list[tuple[str, re.Pattern[str], str, str]] = [
         "high",
     ),
     (
+        "URL_BASIC_AUTH",
+        re.compile(
+            r"(?i)((?:https?|git|ftp|sftp)://)(?!\[REDACTED_SECRET:)([^\s/\"'<>`]+:[^\s/\"'<>`]+)@(?=[A-Za-z0-9.-]+)"
+        ),
+        r"\1[REDACTED_SECRET:URL_AUTH]@",
+        "high",
+    ),
+    (
         "JWT_TOKEN",
         re.compile(
             r"(?i)(?:Bearer\s+)?eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
@@ -82,12 +90,13 @@ BUILTIN_SECRET_RULES: list[tuple[str, re.Pattern[str], str, str]] = [
     (
         "CONFIG_SECRET_PROPERTY",
         re.compile(
-            r"(?i)((?:spring\.datasource\.password|spring\.security\.oauth2\.[^\s=:]*secret|"
-            r"spring\.kafka\.properties\.sasl\.jaas\.config|datasource\.password|db\.password|"
-            r"keystore\.password|truststore\.password|client[_-]?secret|signing[_-]?key|"
+            r"(?i)((?:spring\.datasource\.password|spring\.security\.oauth2\.[^\s=:\"']*secret|"
+            r"spring\.kafka\.properties\.sasl\.jaas\.config|datasource[._-]?password|db[._-]?password|"
+            r"keystore[._-]?password|truststore[._-]?password|client[_-]?secret|signing[_-]?key|"
             r"encryption[_-]?key|api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|"
-            r"auth[_-]?token|secret[_-]?key|passwd|password)\s*[:=]\s*)"
-            r"([\"']?[^\s\"'`,;]{6,}[\"']?)"
+            r"auth[_-]?token|secret[_-]?key|passwd|password)[\"']?\s*[:=]\s*)"
+            r"(?!\[REDACTED_|<|\$\{?[A-Za-z_]|os\.environ|process\.env|System\.getenv)"
+            r"(?:\"[^\"\r\n]{6,}\"|'[^'\r\n]{6,}'|[^\s\"'`,;{}\[\]]{6,})"
         ),
         r"\1[REDACTED_SECRET:CONFIG_VALUE]",
         "high",
@@ -166,7 +175,11 @@ def _run_gitleaks_cli(
         return text, [], True
 
     cfg_override = str(engines_cfg.get("gitleaks_config") or "").strip()
-    cfg_path = Path(cfg_override).expanduser() if cfg_override else get_default_gitleaks_config()
+    if cfg_override:
+        candidate_cfg = Path(cfg_override).expanduser()
+        cfg_path = candidate_cfg if candidate_cfg.is_file() else get_default_gitleaks_config()
+    else:
+        cfg_path = get_default_gitleaks_config()
 
     hits: list[RedactionHit] = []
     try:

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tortoise.bundler import build_sanitized_bundle
-from tortoise.linter import lint_file
+from tortoise.linter import lint_file, lint_supporting_file
 from tortoise.models import AnalysisProposal, SanitizedBundle, SessionCondensate
 from tortoise.privacy.pipeline import PrivacyPipeline
 
@@ -86,6 +86,111 @@ def format_pr_body(
 """
 
 
+_ALLOWED_TOP_DIRS = ("skills/", ".github/agents/", "plugins/", "evals/")
+
+
+def _is_allowed_proposal_path(rel_posix: str) -> bool:
+    if any(rel_posix.startswith(prefix) for prefix in _ALLOWED_TOP_DIRS):
+        return True
+    name = rel_posix.rsplit("/", 1)[-1]
+    return name == "SKILL.md" or name.endswith(".agent.md")
+
+
+def _validate_and_normalize_diff(unified_diff: str, repo_dir: Path) -> tuple[str, list[str]]:
+    """Normalize repo-relative diff headers and block path traversal or unauthorized file targets."""
+    repo_name = repo_dir.resolve().name
+    out_lines: list[str] = []
+    touched_paths: list[str] = []
+
+    for line in unified_diff.replace("\r\n", "\n").split("\n"):
+        if line.startswith("--- ") or line.startswith("+++ "):
+            marker = line[:4]
+            raw_spec = line[4:].split("\t", 1)[0].strip().strip('"')
+            if raw_spec == "/dev/null":
+                out_lines.append(f"{marker}/dev/null")
+                continue
+
+            if raw_spec.startswith(("a/", "b/")):
+                rel = raw_spec[2:]
+            else:
+                rel = raw_spec
+
+            rel = rel.replace("\\", "/")
+            while rel.startswith("./"):
+                rel = rel[2:]
+
+            # Strip outer `../<repo_name>/` or `<repo_name>/` prefix when LLM echoed `--target-file`
+            repo_marker = f"{repo_name}/"
+            while rel.startswith("../"):
+                rel_after = rel[3:]
+                if rel_after.startswith(repo_marker):
+                    rel = rel_after[len(repo_marker) :]
+                    break
+                if not rel_after.startswith("../"):
+                    raise ValueError(
+                        f"Refusing unified diff with parent-directory traversal path: '{raw_spec}'."
+                    )
+                rel = rel_after
+
+            if rel.startswith(repo_marker) and not (repo_dir / repo_name).exists():
+                rel = rel[len(repo_marker) :]
+
+            parts = [p for p in rel.split("/") if p]
+            if (
+                not parts
+                or rel.startswith("/")
+                or re.match(r"^[A-Za-z]:", rel)
+                or ".." in parts
+                or ".git" in parts
+            ):
+                raise ValueError(f"Refusing unsafe path in unified diff: '{raw_spec}'.")
+
+            clean_rel = "/".join(parts)
+            if not _is_allowed_proposal_path(clean_rel):
+                raise ValueError(
+                    f"Refusing unified diff touching non-skill/agent path '{clean_rel}'. "
+                    "Proposals may only modify `skills/`, `.github/agents/`, `plugins/`, or `evals/`."
+                )
+
+            if clean_rel not in touched_paths:
+                touched_paths.append(clean_rel)
+            side = "a" if marker == "--- " else "b"
+            out_lines.append(f"{marker}{side}/{clean_rel}")
+        else:
+            out_lines.append(line)
+
+    if not touched_paths:
+        raise ValueError("Unified diff does not contain valid `---`/`+++` file headers.")
+
+    return "\n".join(out_lines), touched_paths
+
+
+def _resolve_git_base_ref(repo_dir: Path, base_branch: str) -> tuple[str, str]:
+    """Return `(orig_ref, start_point)` for safe branch creation and rollback."""
+    sym = _run_cmd(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], cwd=repo_dir)
+    if sym.returncode == 0 and sym.stdout.strip():
+        orig_ref = sym.stdout.strip()
+    else:
+        rev = _run_cmd(["git", "rev-parse", "--verify", "HEAD"], cwd=repo_dir)
+        orig_ref = rev.stdout.strip()
+
+    for candidate in (f"origin/{base_branch}", base_branch):
+        chk = _run_cmd(["git", "rev-parse", "--verify", "--quiet", candidate], cwd=repo_dir)
+        if chk.returncode == 0:
+            return orig_ref, candidate
+    return orig_ref, ""
+
+
+def _rollback_branch(repo_dir: Path, orig_ref: str, branch_name: str) -> None:
+    """Restore repository to its clean original branch and delete the aborted working branch."""
+    _run_cmd(["git", "reset", "--hard"], cwd=repo_dir)
+    _run_cmd(["git", "clean", "-fd"], cwd=repo_dir)
+    if orig_ref:
+        _run_cmd(["git", "checkout", orig_ref], cwd=repo_dir)
+    if branch_name and branch_name != orig_ref:
+        _run_cmd(["git", "branch", "-D", branch_name], cwd=repo_dir)
+
+
 def create_draft_pr(
     proposal: AnalysisProposal,
     repo_dir: Path,
@@ -102,6 +207,8 @@ def create_draft_pr(
     if not (repo_dir / ".git").exists():
         raise ValueError(f"Target repository path is not a git repository: {repo_dir}")
 
+    normalized_diff, _ = _validate_and_normalize_diff(proposal.unified_diff, repo_dir)
+
     # Enforce clean working tree
     status = _run_cmd(["git", "status", "--porcelain"], cwd=repo_dir)
     if status.returncode != 0:
@@ -112,7 +219,7 @@ def create_draft_pr(
         )
 
     print("\n--- PROPOSED UNIFIED DIFF ---\n")
-    print(proposal.unified_diff)
+    print(normalized_diff)
     print("\n--- END PROPOSED UNIFIED DIFF ---\n")
 
     if dry_run:
@@ -128,52 +235,78 @@ def create_draft_pr(
     if answer.strip().lower() not in ("y", "yes", "o", "oui"):
         return {"status": "aborted"}
 
-    # Verify diff applies cleanly BEFORE switching branches
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".patch", encoding="utf-8", delete=False
     ) as tmp:
-        tmp.write(proposal.unified_diff + "\n")
+        tmp.write(normalized_diff + "\n")
         patch_path = Path(tmp.name)
 
+    orig_ref, start_point = _resolve_git_base_ref(repo_dir, base_branch)
+    branch_name = _make_branch_name(proposal.target_name)
+    branch_created = False
+    committed = False
+
     try:
+        co_cmd = ["git", "checkout", "-b", branch_name]
+        if start_point:
+            co_cmd.append(start_point)
+        co = _run_cmd(co_cmd, cwd=repo_dir)
+        if co.returncode != 0:
+            raise RuntimeError(f"Failed to create branch '{branch_name}': {co.stderr.strip()}")
+        branch_created = True
+
         chk = _run_cmd(["git", "apply", "--check", str(patch_path)], cwd=repo_dir)
         if chk.returncode != 0:
             raise RuntimeError(
                 f"Unified diff did not apply cleanly (`git apply --check`): {chk.stderr.strip()}"
             )
 
-        branch_name = _make_branch_name(proposal.target_name)
-        co = _run_cmd(["git", "checkout", "-b", branch_name], cwd=repo_dir)
-        if co.returncode != 0:
-            raise RuntimeError(f"Failed to create branch '{branch_name}': {co.stderr.strip()}")
-
         ap = _run_cmd(["git", "apply", str(patch_path)], cwd=repo_dir)
         if ap.returncode != 0:
             raise RuntimeError(f"git apply failed: {ap.stderr.strip()}")
 
-        # Run deterministic security & schema linter on all modified skill/agent files
+        # Collect BOTH modified tracked files AND newly created untracked files
         changed = _run_cmd(["git", "diff", "--name-only"], cwd=repo_dir)
-        modified_files = [
-            repo_dir / line.strip()
-            for line in changed.stdout.splitlines()
-            if line.strip()
-        ]
+        untracked = _run_cmd(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo_dir)
+        rel_touched = sorted(
+            {
+                line.strip().replace("\\", "/")
+                for line in (changed.stdout.splitlines() + untracked.stdout.splitlines())
+                if line.strip()
+            }
+        )
+        if not rel_touched:
+            raise RuntimeError("Applied patch produced no file changes.")
+
         lint_errors = []
-        for mf in modified_files:
+        for rel_file in rel_touched:
+            if not _is_allowed_proposal_path(rel_file):
+                raise RuntimeError(
+                    f"Blocked Draft PR creation: patch touched unauthorized path '{rel_file}'."
+                )
+            mf = repo_dir / rel_file
+            if not mf.exists():
+                continue
             if mf.name == "SKILL.md" or mf.name.endswith(".agent.md"):
                 findings = lint_file(mf, policy=policy)
-                lint_errors.extend([f for f in findings if f.severity == "error"])
+            else:
+                findings = lint_supporting_file(mf, policy=policy)
+            lint_errors.extend([f for f in findings if f.severity == "error"])
+
         if lint_errors:
             details = "\n".join(f"  [{e.rule_id}] {e.file_path}:{e.line} {e.message}" for e in lint_errors)
             raise RuntimeError(
                 f"Blocked Draft PR creation: deterministic linter found error(s):\n{details}"
             )
 
-        _run_cmd(["git", "add", "-A"], cwd=repo_dir)
+        add_res = _run_cmd(["git", "add", "--", *rel_touched], cwd=repo_dir)
+        if add_res.returncode != 0:
+            raise RuntimeError(f"git add failed: {add_res.stderr.strip()}")
         commit_msg = f"chore(skills): draft improvement for {proposal.target_name}"
         cm = _run_cmd(["git", "commit", "-m", commit_msg], cwd=repo_dir)
         if cm.returncode != 0:
             raise RuntimeError(f"git commit failed: {cm.stderr.strip()}")
+        committed = True
 
         # Standard push (never --force)
         ps = _run_cmd(["git", "push", "-u", "origin", branch_name], cwd=repo_dir)
@@ -215,6 +348,10 @@ def create_draft_pr(
             "branch": branch_name,
             "url": pr.stdout.strip(),
         }
+    except Exception:
+        if branch_created and not committed:
+            _rollback_branch(repo_dir, orig_ref, branch_name)
+        raise
     finally:
         patch_path.unlink(missing_ok=True)
 

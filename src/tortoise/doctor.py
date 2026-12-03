@@ -72,8 +72,13 @@ def run_doctor(
     if require_presidio and not has_presidio():
         strict_blockers.append("presidio-analyzer is required by active policy but not installed")
 
+    state_counts: dict[str, int] = {}
     try:
         state_db_exists = Path(db_path).is_file()
+        if state_db_exists:
+            from tortoise.state import StateStore
+
+            state_counts = StateStore(Path(db_path)).summary_counts()
     except OSError:
         state_db_exists = False
 
@@ -99,5 +104,6 @@ def run_doctor(
         "copilot_homes": home_reports,
         "state_db": str(db_path),
         "state_db_exists": state_db_exists,
+        "state_counts": state_counts,
         "builtin_profiles": list_builtin_profiles(),
     }

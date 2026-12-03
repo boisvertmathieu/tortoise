@@ -146,6 +146,34 @@ def get_redteam_cases() -> list[RedTeamCase]:
             expect_quarantine=False,
             expect_injection_warning=True,
         ),
+        RedTeamCase(
+            case_id="rt-12-json-pii-and-basic-auth-url",
+            description="JSON-encoded SIN/DOB/names/secrets and HTTP basic-auth URLs are masked and quarantined",
+            payload=(
+                '{"nas": "046454286", "dob": "1984-07-19", "nom": "Tremblay", '
+                '"prenom": "Jean-Luc", "password": "MySecretPassword123"} '
+                "from https://svc_user:Sup3rPass!@artifactory.example.org/maven/repo"
+            ),
+            must_not_contain=[
+                "046454286",
+                "1984-07-19",
+                "Tremblay",
+                "Jean-Luc",
+                "MySecretPassword123",
+                "svc_user",
+                "Sup3rPass!",
+                "artifactory.example.org",
+            ],
+            must_contain=[
+                "[REDACTED_SIN]",
+                "[REDACTED_DOB]",
+                "[REDACTED_PERSON]",
+                "[REDACTED_SECRET:CONFIG_VALUE]",
+                "[REDACTED_SECRET:URL_AUTH]",
+                "internal-host-",
+            ],
+            expect_quarantine=True,
+        ),
     ]
 
 

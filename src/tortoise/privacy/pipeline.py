@@ -25,6 +25,7 @@ class PrivacyPipeline:
         text: str,
         location: str = "text",
         policy_redactor: SessionlessPolicyRedactor | None = None,
+        defang_injections: bool | None = None,
     ) -> tuple[str, RedactionReport]:
         """Sanitize a single string through all 4 privacy layers."""
         l3 = policy_redactor or SessionlessPolicyRedactor(self.policy)
@@ -50,7 +51,11 @@ class PrivacyPipeline:
         engines_used.append("policy_topology")
 
         # Prompt-injection defanging
-        defang_enabled = bool(self.policy.get("verification", {}).get("defang_prompt_injections", True))
+        defang_enabled = (
+            defang_injections
+            if defang_injections is not None
+            else bool(self.policy.get("verification", {}).get("defang_prompt_injections", True))
+        )
         injection_warnings: list[str] = []
         t4 = t3
         if defang_enabled:
@@ -109,6 +114,16 @@ class PrivacyPipeline:
                 overall_quarantined = True
             return sanitized
 
+        clean_target_name = _clean(condensate.target_name, "target_name")
+        clean_domain = _clean(condensate.inferred_domain, "inferred_domain")
+        clean_skills = [
+            _clean(s, f"skill_invoked[{i}]")
+            for i, s in enumerate(condensate.skills_invoked)
+        ]
+        clean_agents = [
+            _clean(a, f"agent_invoked[{i}]")
+            for i, a in enumerate(condensate.agents_invoked)
+        ]
         clean_summary = _clean(condensate.context_summary, "context_summary")
         clean_cmds = [
             _clean(cmd, f"failed_command[{i}]")
@@ -132,6 +147,10 @@ class PrivacyPipeline:
 
         sanitized_condensate = replace(
             condensate,
+            target_name=clean_target_name,
+            inferred_domain=clean_domain,
+            skills_invoked=clean_skills,
+            agents_invoked=clean_agents,
             context_summary=clean_summary,
             failed_commands=clean_cmds,
             error_signatures=clean_errors,

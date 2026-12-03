@@ -12,7 +12,10 @@ from typing import Any
 
 from tortoise.models import RedactionHit
 
-_URL_RE = re.compile(r"https?://([A-Za-z0-9._-]+(?::\d+)?)(/[^\s\"'<>`)\]]*)?", re.IGNORECASE)
+_URL_RE = re.compile(
+    r"https?://(?:\[REDACTED_SECRET:[^\]]+\]@|[^/\s\"'<>`@]+@)?([A-Za-z0-9._-]+(?::\d+)?)(/[^\s\"'<>`)\]]*)?",
+    re.IGNORECASE,
+)
 _WIN_HOME_RE = re.compile(r"(?i)\b[A-Z]:\\Users\\[^\\\s\"'<>`]+")
 _WSL_WIN_HOME_RE = re.compile(r"(?i)/mnt/[a-z]/Users/[^/\s\"'<>`]+")
 _POSIX_HOME_RE = re.compile(r"(?:/Users|/home)/[^/\s\"'<>`]+")
@@ -129,17 +132,23 @@ class SessionlessPolicyRedactor:
             host = match.group(1)
             if self._is_internal_host(host):
                 pseudo = self._pseudo_host(host)
+                auth_prefix = (
+                    "[REDACTED_SECRET:URL_AUTH]@"
+                    if "[REDACTED_SECRET:URL_AUTH]@" in match.group(0)
+                    else ""
+                )
+                repl_url = f"https://{auth_prefix}{pseudo}/"
                 hits.append(
                     RedactionHit(
                         layer="layer3_policy",
                         entity_type="INTERNAL_URL",
                         severity="high",
-                        replacement=f"https://{pseudo}/",
+                        replacement=repl_url,
                         detector="policy_topology",
                         location=location,
                     )
                 )
-                return f"https://{pseudo}/"
+                return repl_url
             return match.group(0)
 
         out = _URL_RE.sub(_url_repl, out)

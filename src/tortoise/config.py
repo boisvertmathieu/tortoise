@@ -24,11 +24,72 @@ def get_default_gitleaks_config() -> Path:
     return get_defaults_dir() / "gitleaks.toml"
 
 
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+_ADDITIVE_TOPOLOGY_LISTS = {
+    "internal_domains",
+    "internal_host_keywords",
+    "internal_package_prefixes",
+    "internal_service_names",
+}
+
+
+def _dedup_strings(items: list[Any]) -> list[Any]:
+    seen: set[str] = set()
+    out: list[Any] = []
+    for item in items:
+        key = str(item).lower() if isinstance(item, str) else repr(item)
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
+def _merge_custom_patterns(base_list: list[Any], override_list: list[Any]) -> list[Any]:
+    by_name: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    extras: list[Any] = []
+    for entry in base_list:
+        if isinstance(entry, dict) and entry.get("name"):
+            nm = str(entry["name"])
+            if nm not in by_name:
+                order.append(nm)
+            by_name[nm] = dict(entry)
+        else:
+            extras.append(entry)
+    for entry in override_list:
+        if isinstance(entry, dict) and entry.get("name"):
+            nm = str(entry["name"])
+            if nm not in by_name:
+                order.append(nm)
+            by_name[nm] = dict(entry)
+        else:
+            extras.append(entry)
+    return [by_name[nm] for nm in order] + extras
+
+
+def _deep_merge(
+    base: dict[str, Any], override: dict[str, Any], parent_key: str = ""
+) -> dict[str, Any]:
     merged = dict(base)
     for key, val in override.items():
-        if isinstance(val, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], val)
+        existing = merged.get(key)
+        if isinstance(val, dict) and isinstance(existing, dict):
+            merged[key] = _deep_merge(existing, val, parent_key=key)
+        elif (
+            isinstance(val, list)
+            and isinstance(existing, list)
+            and (
+                (parent_key == "topology" and key in _ADDITIVE_TOPOLOGY_LISTS)
+                or (parent_key == "" and key == "stacktrace_allowlist")
+            )
+        ):
+            merged[key] = _dedup_strings(list(existing) + list(val))
+        elif (
+            isinstance(val, list)
+            and isinstance(existing, list)
+            and parent_key == ""
+            and key == "custom_patterns"
+        ):
+            merged[key] = _merge_custom_patterns(existing, val)
         else:
             merged[key] = val
     return merged
@@ -64,6 +125,18 @@ def load_policy(policy_path: str | Path | None = None) -> dict[str, Any]:
         user_data = safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(user_data, dict):
             raise ValueError(f"Invalid redaction policy YAML in {path}: expected mapping.")
+        user_engines = user_data.get("engines")
+        if isinstance(user_engines, dict):
+            gl_cfg = str(user_engines.get("gitleaks_config") or "").strip()
+            if gl_cfg:
+                gl_path = Path(gl_cfg).expanduser()
+                if not gl_path.is_absolute():
+                    rel_to_policy = (path.parent / gl_path).resolve()
+                    if rel_to_policy.is_file():
+                        user_engines = dict(user_engines)
+                        user_engines["gitleaks_config"] = str(rel_to_policy)
+                        user_data = dict(user_data)
+                        user_data["engines"] = user_engines
         base_policy = _deep_merge(base_policy, user_data)
 
     # Enforce strict profile defaults when privacy_profile == "strict"

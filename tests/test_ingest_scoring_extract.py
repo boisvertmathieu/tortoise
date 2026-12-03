@@ -187,6 +187,57 @@ class TestIngestScoringExtract(unittest.TestCase):
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0]["target_name"], "test-writer")
 
+    def test_multi_skill_attribution_and_long_events_tail_timestamp(self) -> None:
+        from datetime import timedelta
+        from tortoise.models import EventRecord, SessionData, SessionMeta
+
+        # 1. Multi-skill session: first skill clean, second skill fails -> attribute to second skill
+        profile = load_profile(["general"])
+        meta = SessionMeta(session_id="sess-multi", source_home="/tmp/.copilot")
+        events = [
+            EventRecord(event_type="skill.invoked", data={"skillName": "clean-skill"}),
+            EventRecord(
+                event_type="tool.execution_complete",
+                data={"toolName": "bash", "success": True, "result": {"content": "ok"}},
+            ),
+            EventRecord(event_type="skill.invoked", data={"skillName": "flaky-skill"}),
+            EventRecord(
+                event_type="tool.execution_complete",
+                data={"toolName": "bash", "success": False, "result": {"content": "TypeError: failed"}},
+            ),
+            EventRecord(
+                event_type="tool.execution_complete",
+                data={"toolName": "bash", "success": False, "result": {"content": "TypeError: failed"}},
+            ),
+            EventRecord(event_type="user.message", data={"content": "No, that failed again."}),
+        ]
+        score = score_session(SessionData(meta=meta, events=events), profile)
+        self.assertEqual(resolve_primary_target(score), ("skill", "flaky-skill"))
+
+        # 2. Long events.jsonl (>60 lines) where start is 45d old and tail is recent
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / ".copilot"
+            sdir = home / "session-state" / "sess-long-resumed"
+            sdir.mkdir(parents=True)
+            old_iso = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+            recent_iso = datetime.now(timezone.utc).isoformat()
+            lines = [
+                json.dumps({"type": "session.start", "timestamp": old_iso, "data": {"cwd": "/work"}})
+            ]
+            for i in range(60):
+                lines.append(
+                    json.dumps({"type": "user.message", "timestamp": old_iso, "data": {"content": f"step {i}"}})
+                )
+            lines.append(
+                json.dumps({"type": "user.message", "timestamp": recent_iso, "data": {"content": "resumed today"}})
+            )
+            ev_file = sdir / "events.jsonl"
+            ev_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            found = discover_sessions([home], since="7d")
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0].session_id, "sess-long-resumed")
+
 
 if __name__ == "__main__":
     unittest.main()

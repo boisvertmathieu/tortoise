@@ -135,7 +135,33 @@ def lint_file(file_path: Path, policy: dict[str, Any] | None = None) -> list[Lin
         elif is_agent:
             findings.extend(_lint_agent_frontmatter(file_path, fm, body))
 
-    # Security checks across full document
+    findings.extend(_lint_security_and_privacy_text(rel_display, text, policy=policy))
+    return findings
+
+
+def lint_supporting_file(file_path: Path, policy: dict[str, Any] | None = None) -> list[LintFinding]:
+    """Run deterministic security, prompt-injection, secret, and topology lint on supporting files."""
+    rel_display = str(file_path)
+    try:
+        text = file_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return [
+            LintFinding(
+                rel_display,
+                "BIN001",
+                "error",
+                "Binary or non-UTF-8 files cannot be added via automated skill/agent proposals.",
+            )
+        ]
+    except OSError as exc:
+        return [LintFinding(rel_display, "IO001", "error", f"Cannot read file: {exc}")]
+    return _lint_security_and_privacy_text(rel_display, text, policy=policy)
+
+
+def _lint_security_and_privacy_text(
+    rel_display: str, text: str, policy: dict[str, Any] | None = None
+) -> list[LintFinding]:
+    findings: list[LintFinding] = []
     lines = text.replace("\r\n", "\n").split("\n")
     for idx, line in enumerate(lines, start=1):
         for rule_id, rx, severity, msg in _DANGEROUS_SHELL_RULES:

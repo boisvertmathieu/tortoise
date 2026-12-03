@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import secrets
 from collections import Counter
 from datetime import datetime, timezone
@@ -69,7 +70,20 @@ def build_sanitized_bundle(
     quarantined_ids: list[str] = []
     blocked_non_quarantine = False
 
-    header = _render_bundle_header(bundle_id, target_type, target_name, nonce)
+    header_target_name, target_rep = pipeline.sanitize_text(
+        target_name,
+        location="bundle_target_name",
+        policy_redactor=shared_l3,
+        defang_injections=False,
+    )
+    all_hits.extend(target_rep.hits)
+    all_engines.update(target_rep.engines_used)
+    all_missing.update(target_rep.missing_required_engines)
+    if not target_rep.passed:
+        blocked_non_quarantine = True
+        all_quarantine_reasons.update(target_rep.quarantine_reasons)
+
+    header = _render_bundle_header(bundle_id, target_type, header_target_name, nonce)
     footer = f"\n</untrusted_session_evidence>\n"
     used_tokens = estimate_tokens(header) + estimate_tokens(footer)
 
@@ -129,7 +143,7 @@ def build_sanitized_bundle(
     return SanitizedBundle(
         bundle_id=bundle_id,
         target_type=target_type,
-        target_name=target_name,
+        target_name=header_target_name,
         session_count=len(included_ids),
         quarantined_session_count=len(quarantined_ids),
         estimated_tokens=final_tokens,
@@ -138,6 +152,112 @@ def build_sanitized_bundle(
         report=report,
         included_session_ids=included_ids,
         quarantined_session_ids=quarantined_ids,
+    )
+
+
+_ENVELOPE_RE = re.compile(
+    r"^<untrusted_session_evidence\s+nonce=\"([0-9a-fA-F]{8,64})\"\s*>[ \t]*\n([\s\S]*?)\n^</untrusted_session_evidence>[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_HEADER_META_RE = {
+    "bundle_id": re.compile(r"^-\s+\*\*Bundle ID\*\*:\s+`([^`]+)`", re.MULTILINE),
+    "target_type": re.compile(r"^-\s+\*\*Target Type\*\*:\s+`([^`]+)`", re.MULTILINE),
+    "target_name": re.compile(r"^-\s+\*\*Target Name\*\*:\s+`([^`]+)`", re.MULTILINE),
+}
+
+
+def load_and_verify_bundle_markdown(
+    raw_markdown: str,
+    policy: dict[str, Any],
+    fallback_bundle_id: str,
+    target_name_override: str | None = None,
+    target_type_hint: str | None = None,
+    location: str = "bundle_file",
+) -> SanitizedBundle:
+    """Re-verify an existing `.bundle.md` file without corrupting its nonce envelope."""
+    pipeline = PrivacyPipeline(policy)
+    shared_l3 = SessionlessPolicyRedactor(policy)
+
+    env_match = _ENVELOPE_RE.search(raw_markdown)
+    if env_match:
+        nonce = env_match.group(1)
+        inner_raw = env_match.group(2)
+        m_id = _HEADER_META_RE["bundle_id"].search(raw_markdown)
+        m_type = _HEADER_META_RE["target_type"].search(raw_markdown)
+        m_name = _HEADER_META_RE["target_name"].search(raw_markdown)
+        bundle_id = m_id.group(1).strip() if m_id else fallback_bundle_id
+        inferred_type = m_type.group(1).strip() if m_type else "skill"
+        inferred_name = m_name.group(1).strip() if m_name else fallback_bundle_id.split(".")[0]
+    else:
+        nonce = secrets.token_hex(8)
+        inner_raw = raw_markdown
+        bundle_id = fallback_bundle_id
+        inferred_type = "skill"
+        inferred_name = fallback_bundle_id.split(".")[0]
+
+    t_type = target_type_hint or inferred_type
+    raw_t_name = target_name_override or inferred_name
+
+    clean_t_name, name_rep = pipeline.sanitize_text(
+        raw_t_name,
+        location=f"{location}:target_name",
+        policy_redactor=shared_l3,
+        defang_injections=False,
+    )
+    clean_inner, body_rep = pipeline.sanitize_text(
+        inner_raw,
+        location=location,
+        policy_redactor=shared_l3,
+    )
+
+    combined_hits = list(name_rep.hits) + list(body_rep.hits)
+    combined_engines = sorted(set(name_rep.engines_used) | set(body_rep.engines_used))
+    combined_missing = sorted(
+        set(name_rep.missing_required_engines) | set(body_rep.missing_required_engines)
+    )
+    combined_reasons = sorted(
+        set(name_rep.quarantine_reasons) | set(body_rep.quarantine_reasons)
+    )
+    combined_warnings = sorted(
+        set(name_rep.prompt_injection_warnings) | set(body_rep.prompt_injection_warnings)
+    )
+    quarantined = name_rep.quarantined or body_rep.quarantined
+    no_eligible_marker = "_No eligible sessions passed privacy checks for this target._"
+    has_cases = no_eligible_marker not in clean_inner and bool(clean_inner.strip())
+    passed = name_rep.passed and body_rep.passed and has_cases and not quarantined
+
+    header = _render_bundle_header(bundle_id, t_type, clean_t_name, nonce)
+    footer = "\n</untrusted_session_evidence>\n"
+    clean_markdown = f"{header}\n{clean_inner.strip()}\n{footer}"
+
+    case_count = len(re.findall(r"^##\s+Evidence Case\s+\d+", clean_inner, flags=re.MULTILINE))
+    if case_count == 0 and has_cases:
+        case_count = 1
+
+    layer_counts = Counter(h.layer for h in combined_hits)
+    entity_counts = Counter(h.entity_type for h in combined_hits)
+    report = RedactionReport(
+        passed=passed,
+        quarantined=quarantined,
+        engines_used=combined_engines,
+        missing_required_engines=combined_missing,
+        hits=combined_hits,
+        quarantine_reasons=combined_reasons,
+        prompt_injection_warnings=combined_warnings,
+        counts_by_layer=dict(layer_counts),
+        counts_by_entity=dict(entity_counts),
+    )
+
+    return SanitizedBundle(
+        bundle_id=bundle_id,
+        target_type=t_type,
+        target_name=clean_t_name,
+        session_count=0 if quarantined or not has_cases else case_count,
+        quarantined_session_count=1 if quarantined else 0,
+        estimated_tokens=estimate_tokens(clean_markdown),
+        nonce=nonce,
+        markdown=clean_markdown,
+        report=report,
     )
 
 

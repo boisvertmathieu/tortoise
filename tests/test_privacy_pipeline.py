@@ -24,6 +24,8 @@ class TestChecksums(unittest.TestCase):
     def test_luhn_and_pan(self) -> None:
         self.assertTrue(luhn_is_valid("4532015112830366"))
         self.assertTrue(is_valid_pan("4532-0151-1283-0366"))
+        self.assertTrue(is_valid_pan("2221-0012-3412-3450"))  # Mastercard 2-series
+        self.assertFalse(is_valid_pan("20261203095114"))  # Timestamp must not match PAN
         self.assertFalse(is_valid_pan("4532-0151-1283-0367"))
         self.assertFalse(is_valid_pan("0000-0000-0000-0000"))
 
@@ -120,6 +122,54 @@ class TestPrivacyPipeline(unittest.TestCase):
         self.assertFalse(bundle.report.passed)
         approved = run_preflight_gate(bundle, input_fn=lambda _: "y", show_full_bundle=False)
         self.assertFalse(approved)
+
+    def test_condensate_metadata_and_additive_policy_merge(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_pol = Path(tmp) / "custom-policy.yaml"
+            custom_pol.write_text(
+                """
+version: 1
+topology:
+  internal_domains:
+    - ".custom.corp"
+  internal_service_names:
+    - "secret-core-svc"
+custom_patterns:
+  - name: CUSTOM_REF
+    pattern: "\\\\bCREF-[0-9]{4}\\\\b"
+    replacement: "[CUSTOM_REF]"
+    severity: medium
+""",
+                encoding="utf-8",
+            )
+            merged = load_policy(custom_pol)
+            # Bundled defaults remain intact alongside custom additions
+            self.assertIn(".corp.local", merged["topology"]["internal_domains"])
+            self.assertIn(".custom.corp", merged["topology"]["internal_domains"])
+            pattern_names = {p["name"] for p in merged["custom_patterns"]}
+            self.assertIn("TICKET_ID", pattern_names)
+            self.assertIn("CUSTOM_REF", pattern_names)
+
+            cond = SessionCondensate(
+                session_id_hash="meta11112222",
+                raw_session_id="sess-meta",
+                target_type="skill",
+                target_name="secret-core-svc",
+                friction_score=6.0,
+                inferred_domain="api-design",
+                skills_invoked=["secret-core-svc"],
+                user_corrections=["Check CREF-1234 on host.custom.corp"],
+            )
+            bundle = build_sanitized_bundle("skill", "secret-core-svc", [cond], merged)
+            self.assertTrue(bundle.report.passed)
+            self.assertNotIn("secret-core-svc", bundle.markdown)
+            self.assertNotIn("CREF-1234", bundle.markdown)
+            self.assertNotIn("host.custom.corp", bundle.markdown)
+            self.assertIn("[SERVICE_A]", bundle.markdown)
+            self.assertIn("[CUSTOM_REF]", bundle.markdown)
 
 
 if __name__ == "__main__":

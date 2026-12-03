@@ -150,7 +150,7 @@ Tortoise ships both as a standalone `agentskills.io` skill and as an Agent Plugi
 | Command | Tokens | Purpose |
 | :--- | :---: | :--- |
 | `tortoise doctor` | 0 | Check Python, Gitleaks, Presidio, GLiNER/spaCy, Copilot CLI, `gh`, Node, and Copilot paths |
-| `tortoise audit-privacy` | 0 | Run built-in 11-case synthetic red-team privacy self-test |
+| `tortoise audit-privacy` | 0 | Run built-in 12-case synthetic red-team privacy self-test |
 | `tortoise profiles` | 0 | List available friction scoring profiles |
 | `tortoise scan` | 0 | Scan local `session-store.db` + `events.jsonl` and score friction into `~/.tortoise/state.db` |
 | `tortoise bundle` | 0 | Extract skeletal friction condensates, apply 4-layer privacy pipeline, save local bundles |

@@ -7,9 +7,13 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from tortoise.models import AnalysisProposal, SanitizedBundle
+from tortoise.privacy.pipeline import PrivacyPipeline
 
 SKILL_IMPROVER_SYSTEM_PROMPT = """You are operating under the strict `skill-improver` retrospective protocol.
 
@@ -38,13 +42,53 @@ Provide a single ```yaml code block containing 1-2 synthetic Promptfoo test case
 """
 
 
+def resolve_repo_relative_target_path(
+    target_file_path: str | Path | None,
+    target_type: str,
+    target_name: str,
+) -> str:
+    """Resolve a target file path to a clean repository-relative POSIX path for `git apply`."""
+    if not target_file_path:
+        return _default_target_path(target_type, target_name)
+
+    raw_path = Path(target_file_path).expanduser()
+    try:
+        resolved = raw_path.resolve()
+    except OSError:
+        resolved = raw_path
+
+    # 1. If the file lives inside a Git working tree, compute path relative to that repo root
+    for parent in (resolved.parent, *resolved.parents):
+        try:
+            if (parent / ".git").exists():
+                return resolved.relative_to(parent).as_posix()
+        except (OSError, ValueError):
+            continue
+
+    # 2. If path contains a standard skills/agents/plugins directory segment, anchor there
+    parts = raw_path.as_posix().split("/")
+    for idx, seg in enumerate(parts):
+        if seg in ("skills", "plugins", "evals"):
+            return "/".join(parts[idx:])
+        if seg == ".github" and idx + 1 < len(parts) and parts[idx + 1] == "agents":
+            return "/".join(parts[idx:])
+
+    # 3. Clean relative path without parent-traversal segments
+    cleaned_parts = [p for p in parts if p not in ("", ".", "..")]
+    if cleaned_parts and not raw_path.is_absolute():
+        return "/".join(cleaned_parts)
+
+    return _default_target_path(target_type, target_name)
+
+
 def build_analysis_prompt(
     bundle: SanitizedBundle,
     target_file_path: str | Path | None = None,
+    policy: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Assemble the complete analysis prompt from the sanitized bundle and optional target file."""
-    target_path_str = str(target_file_path) if target_file_path else _default_target_path(
-        bundle.target_type, bundle.target_name
+    target_path_str = resolve_repo_relative_target_path(
+        target_file_path, bundle.target_type, bundle.target_name
     )
     parts: list[str] = [
         SKILL_IMPROVER_SYSTEM_PROMPT.format(
@@ -54,9 +98,40 @@ def build_analysis_prompt(
     ]
 
     if target_file_path:
-        path = Path(target_file_path)
+        path = Path(target_file_path).expanduser()
         if path.is_file():
             content = path.read_text(encoding="utf-8")
+            if policy is not None:
+                # Sanitize secrets, PII, internal domains, and user paths in target file
+                # without entropy-blocking code tokens or defanging Markdown syntax.
+                tf_policy = dict(policy)
+                tf_ver = dict(policy.get("verification", {}))
+                tf_ver["quarantine_on_high_entropy_residual"] = False
+                tf_policy["verification"] = tf_ver
+                pipeline = PrivacyPipeline(tf_policy)
+                content, tf_rep = pipeline.sanitize_text(
+                    content,
+                    location=f"target_file:{target_path_str}",
+                    defang_injections=False,
+                )
+                if tf_rep.hits or not tf_rep.passed or tf_rep.quarantined:
+                    merged_hits = list(bundle.report.hits) + list(tf_rep.hits)
+                    bundle.report = replace(
+                        bundle.report,
+                        passed=bundle.report.passed and tf_rep.passed,
+                        quarantined=bundle.report.quarantined or tf_rep.quarantined,
+                        engines_used=sorted(set(bundle.report.engines_used) | set(tf_rep.engines_used)),
+                        missing_required_engines=sorted(
+                            set(bundle.report.missing_required_engines)
+                            | set(tf_rep.missing_required_engines)
+                        ),
+                        hits=merged_hits,
+                        quarantine_reasons=sorted(
+                            set(bundle.report.quarantine_reasons) | set(tf_rep.quarantine_reasons)
+                        ),
+                        counts_by_layer=dict(Counter(h.layer for h in merged_hits)),
+                        counts_by_entity=dict(Counter(h.entity_type for h in merged_hits)),
+                    )
             parts.append(
                 f"## Current Target File (`{target_path_str}`)\n\n"
                 f"```markdown\n{content}\n```\n"

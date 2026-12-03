@@ -249,15 +249,17 @@ def _infer_meta_from_events_file(session_id: str, home: Path, events_file: Path)
     branch = ""
     created_at = ""
     updated_at = ""
+    mtime_dt: datetime | None = None
     try:
-        mtime = datetime.fromtimestamp(events_file.stat().st_mtime, tz=timezone.utc).isoformat()
+        mtime_dt = datetime.fromtimestamp(events_file.stat().st_mtime, tz=timezone.utc)
+        mtime = mtime_dt.isoformat()
     except OSError:
         mtime = ""
 
     try:
         with events_file.open("r", encoding="utf-8", errors="replace") as fh:
             for idx, line in enumerate(fh):
-                if idx > 40:
+                if idx > 50:
                     break
                 line = line.strip()
                 if not line:
@@ -277,8 +279,18 @@ def _infer_meta_from_events_file(session_id: str, home: Path, events_file: Path)
                         cwd = str(data.get("cwd") or data.get("workingDirectory") or cwd)
                         repo = str(data.get("repository") or data.get("repo") or repo)
                         branch = str(data.get("branch") or branch)
+
+        # Read tail chunk so long sessions (>50 events) capture the actual latest event timestamp
+        tail_ts = _read_last_event_timestamp(events_file)
+        if tail_ts:
+            updated_at = tail_ts
     except OSError:
         pass
+
+    # Prefer file mtime when newer than parsed event timestamp
+    parsed_upd = _parse_timestamp(updated_at)
+    if mtime_dt is not None and (parsed_upd is None or mtime_dt > parsed_upd):
+        updated_at = mtime
 
     return SessionMeta(
         session_id=session_id,
@@ -290,6 +302,31 @@ def _infer_meta_from_events_file(session_id: str, home: Path, events_file: Path)
         updated_at=updated_at or mtime,
         events_path=str(events_file),
     )
+
+
+def _read_last_event_timestamp(events_file: Path, tail_bytes: int = 16384) -> str:
+    """Read the last valid JSON event timestamp from the tail of `events.jsonl` in O(1)."""
+    try:
+        size = events_file.stat().st_size
+        if size <= 0:
+            return ""
+        with events_file.open("rb") as fh:
+            if size > tail_bytes:
+                fh.seek(size - tail_bytes)
+            chunk = fh.read().decode("utf-8", errors="replace")
+        for line in reversed(chunk.splitlines()):
+            stripped = line.strip()
+            if not stripped.startswith("{"):
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict) and obj.get("timestamp"):
+                return str(obj["timestamp"])
+    except OSError:
+        return ""
+    return ""
 
 
 def load_session_data(meta: SessionMeta) -> SessionData:

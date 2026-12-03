@@ -59,6 +59,7 @@ def run_preflight_gate(
     bundle: SanitizedBundle,
     input_fn: Callable[[str], str] = input,
     show_full_bundle: bool = True,
+    payload_override: str | None = None,
 ) -> bool:
     """Display the full redaction report and sanitized payload and require explicit human approval.
 
@@ -77,8 +78,9 @@ def run_preflight_gate(
         return False
 
     if show_full_bundle:
+        exact_payload = payload_override if payload_override is not None else bundle.markdown
         print("\n--- BEGIN EXACT SANITIZED PAYLOAD TO BE SENT TO COPILOT CLI ---\n")
-        print(bundle.markdown)
+        print(exact_payload)
         print("--- END EXACT SANITIZED PAYLOAD ---\n")
 
     try:

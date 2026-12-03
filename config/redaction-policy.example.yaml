@@ -11,7 +11,8 @@ engines:
   require_gitleaks: true
   require_presidio: true
   gitleaks_binary: gitleaks
-  gitleaks_config: "config/gitleaks.toml"
+  # Leave empty to use Tortoise's bundled extended ruleset, or set an absolute/policy-relative path
+  gitleaks_config: ""
   ner_backend: auto  # auto | gliner | spacy | heuristic | none
   # Point to a local cached or internal mirror path for air-gapped workstations
   gliner_model: "urchade/gliner_multi_pii-v1"

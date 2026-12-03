@@ -275,6 +275,25 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                 )
             )
 
+    skill_friction_counts: Counter[str] = Counter()
+    for sname, cnt in failures_after_skill.items():
+        skill_friction_counts[sname] += cnt
+    for sname, cnt in corrections_after_skill.items():
+        skill_friction_counts[sname] += cnt
+
+    primary_skill = (
+        skill_friction_counts.most_common(1)[0][0]
+        if skill_friction_counts
+        else (skills_invoked[-1] if skills_invoked else "")
+    )
+    primary_agent = (
+        failures_after_agent.most_common(1)[0][0]
+        if failures_after_agent
+        else (agents_invoked[-1] if agents_invoked else "")
+    )
+    default_type = "skill" if primary_skill else ("agent" if primary_agent else "general")
+    default_name = primary_skill if primary_skill else primary_agent
+
     # 3. Repeated tool failures
     total_tool_failures = sum(failed_tools.values())
     if total_tool_failures >= 2:
@@ -286,8 +305,8 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                 category="tool_loop",
                 weight=round(w, 2),
                 description=f"{total_tool_failures} tool failure(s) detected (most frequent: {top_tool} x{top_cnt}).",
-                target_type="skill" if skills_invoked else ("agent" if agents_invoked else "general"),
-                target_name=skills_invoked[0] if skills_invoked else (agents_invoked[0] if agents_invoked else ""),
+                target_type=default_type,
+                target_name=default_name,
                 evidence_count=total_tool_failures,
             )
         )
@@ -301,8 +320,8 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                 category="build_test_loop",
                 weight=round(w, 2),
                 description=f"Repeated build/test/lint command failure loop ({build_cmd_failures} failed runs).",
-                target_type="skill" if skills_invoked else "general",
-                target_name=skills_invoked[0] if skills_invoked else "",
+                target_type=default_type,
+                target_name=default_name,
                 evidence_count=build_cmd_failures,
             )
         )
@@ -316,8 +335,8 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                 category="domain_error",
                 weight=round(w, 2),
                 description=f"Detected recurring error pattern '{ename}' ({cnt}x).",
-                target_type="skill" if skills_invoked else "general",
-                target_name=skills_invoked[0] if skills_invoked else "",
+                target_type=default_type,
+                target_name=default_name,
                 evidence_count=cnt,
             )
         )
@@ -334,8 +353,8 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                     f"Session triggered {compaction_count} context compaction(s); "
                     "active skill/agent instructions may be overly verbose."
                 ),
-                target_type="skill" if skills_invoked else ("agent" if agents_invoked else "general"),
-                target_name=skills_invoked[0] if skills_invoked else (agents_invoked[0] if agents_invoked else ""),
+                target_type=default_type,
+                target_name=default_name,
                 evidence_count=compaction_count,
             )
         )
@@ -349,8 +368,8 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
                 category="steering_friction",
                 weight=round(w, 2),
                 description=f"User issued {user_correction_count} explicit correction/re-steering turn(s).",
-                target_type="agent" if agents_invoked else "general",
-                target_name=agents_invoked[0] if agents_invoked else "",
+                target_type="agent" if primary_agent else "general",
+                target_name=primary_agent,
                 evidence_count=user_correction_count,
             )
         )
@@ -414,7 +433,20 @@ def score_session(session: SessionData, profile: dict[str, Any]) -> FrictionScor
 
 
 def resolve_primary_target(score: FrictionScore) -> tuple[str, str]:
-    """Choose the primary improvement target `(target_type, target_name)` for grouping."""
+    """Choose the primary improvement target `(target_type, target_name)` ranked by friction weight."""
+    direct_weights: Counter[tuple[str, str]] = Counter()
+    all_weights: Counter[tuple[str, str]] = Counter()
+    for sig in score.signals:
+        if sig.target_type in ("skill", "agent") and sig.target_name:
+            key = (sig.target_type, sig.target_name)
+            all_weights[key] += sig.weight
+            if sig.category in ("skill_friction", "agent_friction"):
+                direct_weights[key] += sig.weight
+
+    if direct_weights:
+        return direct_weights.most_common(1)[0][0]
+    if all_weights:
+        return all_weights.most_common(1)[0][0]
     if score.skills_invoked:
         return "skill", score.skills_invoked[0]
     if score.agents_invoked:
